@@ -39,4 +39,12 @@ public class AsciiLowerCaseSet extends HashSet<String>
             return super.contains(StringUtil.asciiToLowerCase((String)o));
         return super.contains(o);
     }
+
+    @Override
+    public boolean remove(Object o)
+    {
+        if (o instanceof String)
+            return super.remove(StringUtil.asciiToLowerCase((String)o));
+        return super.remove(o);
+    }
 }
