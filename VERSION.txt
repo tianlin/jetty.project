@@ -1,4 +1,20 @@
+9.4.66.v20261208cvefix1 - 08 December 2026
+ + Internal backport build for CVE-2026-19203 reject bare LF in chunk framing
+ + Internal backport build for CVE-2026-12611 HTTP/2 flusher termination hardening
+ + Internal backport build for CVE-2026-18659 http-method-omission substring method bypass
+ + Internal backport build for CVE-2026-18662 duplicate http-method-omission constraints
+ + Internal backport build for CVE-2026-18661 per url-pattern ServletSecurity precedence
+ + Internal backport build for CVE-2026-19864 do not persist authentication credentials
+ + Internal backport build for CVE-2026-77711 proxy credentials not sent inside tunnels
+ + Internal backport build for CVE-2026-76184 canonical credential scope matching
+ + Internal backport build for CVE-2026-18660 case insensitive proxy host lists
+ + Internal backport build for CVE-2026-76182 TryFilesFilter query interpolation
+ + Internal backport build for CVE-2026-95533 JSON nesting depth limit
+ + Includes internal backport fixes for CVE-2025-11143, CVE-2026-2332, CVE-2026-5795,
+   CVE-2026-6790 and CVE-2026-10050
+
 9.4.63.v20260817cvefix2 - 17 August 2026
+ + Internal backport build for CVE-2026-6790 request authority and Host mismatch
  + Internal backport build for CVE-2026-10050 Digest authentication charset hardening
  + Includes internal backport fixes for CVE-2025-11143, CVE-2026-2332 and CVE-2026-5795
 
