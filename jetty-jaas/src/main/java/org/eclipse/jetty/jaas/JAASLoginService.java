@@ -258,6 +258,10 @@ public class JAASLoginService extends ContainerLifeCycle implements LoginService
     public void logout(UserIdentity user)
     {
         Set<JAASUserPrincipal> userPrincipals = user.getSubject().getPrincipals(JAASUserPrincipal.class);
+        // A user identity restored from a persisted session without its
+        // credentials has no JAASUserPrincipal, and so no LoginContext to logout.
+        if (userPrincipals.isEmpty())
+            return;
         LoginContext loginContext = userPrincipals.iterator().next().getLoginContext();
         try
         {

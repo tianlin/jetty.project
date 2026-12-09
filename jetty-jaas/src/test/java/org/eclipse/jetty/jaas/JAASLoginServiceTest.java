@@ -27,7 +27,9 @@ import javax.security.auth.login.AppConfigurationEntry.LoginModuleControlFlag;
 import javax.security.auth.login.Configuration;
 
 import org.eclipse.jetty.security.DefaultIdentityService;
+import org.eclipse.jetty.security.NamePrincipal;
 import org.eclipse.jetty.server.Request;
+import org.eclipse.jetty.server.UserIdentity;
 import org.junit.jupiter.api.Test;
 
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -174,5 +176,21 @@ public class JAASLoginServiceTest
         subject4.getPrincipals().add(new TestRole("y"));
         subject4.getPrincipals().add(new AnotherTestRole("z"));
         assertEquals(0, ls.getGroups(subject4).length);
+    }
+
+    /**
+     * CVE-2026-19864: a user identity restored from a persisted session without
+     * its credentials has no JAASUserPrincipal: there is nothing to logout from.
+     */
+    @Test
+    public void testLogoutOfIdentityWithoutLoginContext() throws Exception
+    {
+        JAASLoginService ls = new JAASLoginService("foo");
+        Subject subject = new Subject();
+        Principal principal = new NamePrincipal("me");
+        subject.getPrincipals().add(principal);
+        UserIdentity identity = new DefaultIdentityService().newUserIdentity(subject, principal, new String[]{"role"});
+
+        ls.logout(identity);
     }
 }

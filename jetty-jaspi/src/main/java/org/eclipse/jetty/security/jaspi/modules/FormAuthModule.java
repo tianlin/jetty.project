@@ -32,6 +32,8 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import javax.servlet.http.HttpSession;
 
+import org.eclipse.jetty.security.NamePrincipal;
+import org.eclipse.jetty.security.SecurityHandler;
 import org.eclipse.jetty.security.authentication.DeferredAuthentication;
 import org.eclipse.jetty.security.authentication.LoginCallbackImpl;
 import org.eclipse.jetty.security.authentication.SessionAuthentication;
@@ -206,10 +208,14 @@ public class FormAuthModule extends BaseAuthModule
                     return AuthStatus.SEND_FAILURE;
 
                 Set<Object> credentials = sessionAuth.getUserIdentity().getSubject().getPrivateCredentials();
-                if (credentials == null || credentials.isEmpty())
+                // An authentication restored from the session store without its credentials
+                // has a NamePrincipal and no private credentials, but it is authenticated.
+                boolean restored = sessionAuth.getUserIdentity().getUserPrincipal() instanceof NamePrincipal;
+                if ((credentials == null || credentials.isEmpty()) && !restored)
                     return AuthStatus.SEND_FAILURE; //if no private credentials, assume it cannot be authenticated
 
-                clientSubject.getPrivateCredentials().addAll(credentials);
+                if (credentials != null)
+                    clientSubject.getPrivateCredentials().addAll(credentials);
                 clientSubject.getPrivateCredentials().add(sessionAuth.getUserIdentity());
 
                 return AuthStatus.SUCCESS;
@@ -273,7 +279,10 @@ public class FormAuthModule extends BaseAuthModule
                 {
                     UserIdentity userIdentity = userIdentities.iterator().next();
 
-                    SessionAuthentication sessionAuth = new SessionAuthentication(Constraint.__FORM_AUTH, userIdentity, password);
+                    // Persist the password with the session only if configured to do so.
+                    SecurityHandler security = SecurityHandler.getCurrentSecurityHandler();
+                    boolean persistCredentials = security != null && security.isPersistAuthenticationCredentials();
+                    SessionAuthentication sessionAuth = new SessionAuthentication(Constraint.__FORM_AUTH, userIdentity, password, persistCredentials);
                     session.setAttribute(SessionAuthentication.__J_AUTHENTICATED, sessionAuth);
                 }
             }
