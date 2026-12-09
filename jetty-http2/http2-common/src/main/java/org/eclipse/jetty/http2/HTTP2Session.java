@@ -2076,7 +2076,14 @@ public abstract class HTTP2Session extends ContainerLifeCycle implements ISessio
         {
             if (LOG.isDebugEnabled())
                 LOG.debug("Terminating {}", HTTP2Session.this);
-            HTTP2Session.this.terminate(failure);
+            Throwable cause;
+            try (Locker.Lock l = lock.lock())
+            {
+                cause = failure;
+            }
+            // The flusher must always be terminated with a failure, so that
+            // frames produced after the termination are failed, not queued.
+            HTTP2Session.this.terminate(cause != null ? cause : new ClosedChannelException());
             notifyClose(HTTP2Session.this, frame, Callback.NOOP);
         }
 

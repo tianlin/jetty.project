@@ -22,6 +22,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Deque;
 import java.util.HashSet;
@@ -358,7 +359,7 @@ public class HTTP2Flusher extends IteratingCallback implements Dumpable
         synchronized (this)
         {
             closed = terminated;
-            terminated = x;
+            terminated = combine(terminated, x);
             if (LOG.isDebugEnabled())
                 LOG.debug(String.format("%s, entries processed/pending/queued=%d/%d/%d",
                     closed != null ? "Closing" : "Failing",
@@ -387,12 +388,49 @@ public class HTTP2Flusher extends IteratingCallback implements Dumpable
         synchronized (this)
         {
             closed = terminated;
-            terminated = cause;
+            terminated = combine(terminated, cause);
             if (LOG.isDebugEnabled())
                 LOG.debug("{} {}", closed != null ? "Terminated" : "Terminating", this);
         }
         if (closed == null)
             iterate();
+    }
+
+    /**
+     * <p>Combines the failure that already terminated this flusher with a subsequent one,
+     * so that a terminated flusher never goes back to accept entries.</p>
+     *
+     * @param failure the failure that already terminated this flusher, or null
+     * @param x the subsequent failure, or null
+     * @return the first failure if not null, otherwise the subsequent failure
+     */
+    private static Throwable combine(Throwable failure, Throwable x)
+    {
+        if (failure == null)
+            return x;
+        if (x != null && areNotAssociated(failure, x))
+            failure.addSuppressed(x);
+        return failure;
+    }
+
+    private static boolean areNotAssociated(Throwable t1, Throwable t2)
+    {
+        while (t1 != null)
+        {
+            Throwable two = t2;
+            while (two != null)
+            {
+                if (t1 == two || t1.getCause() == two)
+                    return false;
+                if (Arrays.asList(t1.getSuppressed()).contains(two))
+                    return false;
+                if (Arrays.asList(two.getSuppressed()).contains(t1))
+                    return false;
+                two = two.getCause();
+            }
+            t1 = t1.getCause();
+        }
+        return true;
     }
 
     private void closed(Entry entry, Throwable failure)
