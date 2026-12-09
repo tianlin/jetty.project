@@ -67,7 +67,9 @@ public class ConstraintSecurityHandler extends SecurityHandler implements Constr
     private final List<ConstraintMapping> _constraintMappings = new CopyOnWriteArrayList<>();
     private final List<ConstraintMapping> _durableConstraintMappings = new CopyOnWriteArrayList<>();
     private final Set<String> _roles = new CopyOnWriteArraySet<>();
-    private final PathMap<Map<String, RoleInfo>> _constraintMap = new PathMap<>();
+    private volatile PathMap<Map<String, RoleInfo>> _constraintMap = new PathMap<>();
+    // Not null only while the constraint mappings are being rebuilt.
+    private PathMap<Map<String, RoleInfo>> _rebuiltConstraintMap;
     private boolean _denyUncoveredMethods = false;
 
     public static Constraint createConstraint()
@@ -336,9 +338,30 @@ public class ConstraintSecurityHandler extends SecurityHandler implements Constr
         setRoles(roles);
 
         if (isStarted())
+            rebuildMappings();
+    }
+
+    /**
+     * Processes again all the constraint mappings, discarding the result of the
+     * constraint mappings processed so far.
+     */
+    private synchronized void rebuildMappings()
+    {
+        // The constraint mappings are processed into a new map, that replaces the current
+        // one only when complete, so that concurrent requests never see partial constraints.
+        _rebuiltConstraintMap = new PathMap<>();
+        try
         {
-            _constraintMappings.stream().forEach(m -> processConstraintMapping(m));
+            _constraintMappings.forEach(this::processConstraintMapping);
+            _constraintMap = _rebuiltConstraintMap;
         }
+        finally
+        {
+            _rebuiltConstraintMap = null;
+        }
+
+        //Servlet Spec 3.1 pg 147 sec 13.8.4.2 log paths for which there are uncovered http methods
+        checkPathsWithUncoveredHttpMethods();
     }
 
     /**
@@ -434,12 +457,15 @@ public class ConstraintSecurityHandler extends SecurityHandler implements Constr
      */
     protected void processConstraintMapping(ConstraintMapping mapping)
     {
-        Map<String, RoleInfo> mappings = _constraintMap.get(mapping.getPathSpec());
+        PathMap<Map<String, RoleInfo>> constraintMap = _rebuiltConstraintMap;
+        if (constraintMap == null)
+            constraintMap = _constraintMap;
+        Map<String, RoleInfo> mappings = constraintMap.get(mapping.getPathSpec());
 
         if (mappings == null)
         {
             mappings = new HashMap<>();
-            _constraintMap.put(mapping.getPathSpec(), mappings);
+            constraintMap.put(mapping.getPathSpec(), mappings);
         }
         RoleInfo allMethodsRoleInfo = mappings.get(ALL_METHODS);
         if (allMethodsRoleInfo != null && allMethodsRoleInfo.isForbidden())
@@ -489,6 +515,9 @@ public class ConstraintSecurityHandler extends SecurityHandler implements Constr
      * the mappings: an entry that names the method of the Request specifically, an
      * entry that names constraints that apply to all methods, entries of the form
      * &lt;method&gt;.omission, where the method of the Request is not named in the omission.
+     * <p>
+     * A constraint is combined with a previous constraint for the same omissions, if any,
+     * rather than replacing it; a forbidden constraint is not relaxed by the others.
      *
      * @param mapping the constraint mapping
      * @param mappings the mappings of roles
@@ -504,9 +533,20 @@ public class ConstraintSecurityHandler extends SecurityHandler implements Constr
             sb.append(omissions[i]);
         }
         sb.append(OMISSION_SUFFIX);
-        RoleInfo ri = new RoleInfo();
-        mappings.put(sb.toString(), ri);
+        String omissionsKey = sb.toString();
+        // Attempt to get any existing mapping for the same omissions first.
+        RoleInfo ri = mappings.get(omissionsKey);
+        if (ri == null)
+        {
+            ri = new RoleInfo();
+            ri.setForbidden(mapping.getConstraint().isForbidden());
+        }
+        boolean forbidden = ri.isForbidden();
         configureRoleInfo(ri, mapping);
+        // Maintain the forbidden state if previously seen.
+        if (forbidden)
+            ri.setForbidden(true);
+        mappings.put(omissionsKey, ri);
     }
 
     /**
@@ -580,11 +620,23 @@ public class ConstraintSecurityHandler extends SecurityHandler implements Constr
     @Override
     protected RoleInfo prepareConstraintInfo(String pathInContext, Request request)
     {
+        return prepareConstraintInfo(pathInContext, request.getMethod());
+    }
+
+    /**
+     * Find constraints that apply to the given path and http method.
+     *
+     * @param pathInContext the path in the context
+     * @param httpMethod the http method of the request
+     * @return the constraints that apply, or null if there are no constraints for the path
+     * @see #prepareConstraintInfo(String, Request)
+     */
+    protected RoleInfo prepareConstraintInfo(String pathInContext, String httpMethod)
+    {
         Map<String, RoleInfo> mappings = _constraintMap.match(pathInContext);
 
         if (mappings != null)
         {
-            String httpMethod = request.getMethod();
             RoleInfo roleInfo = mappings.get(httpMethod);
             if (roleInfo == null)
             {
@@ -600,7 +652,7 @@ public class ConstraintSecurityHandler extends SecurityHandler implements Constr
                 //(ie matches because target method is not omitted, hence considered covered by the constraint)
                 for (Entry<String, RoleInfo> entry : mappings.entrySet())
                 {
-                    if (entry.getKey() != null && entry.getKey().endsWith(OMISSION_SUFFIX) && !entry.getKey().contains(httpMethod))
+                    if (entry.getKey() != null && entry.getKey().endsWith(OMISSION_SUFFIX) && !getOmittedMethods(entry.getKey()).contains(httpMethod))
                         applicableConstraints.add(entry.getValue());
                 }
 
