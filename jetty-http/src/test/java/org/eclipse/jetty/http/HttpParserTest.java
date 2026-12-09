@@ -1324,6 +1324,44 @@ public class HttpParserTest
         }
     }
 
+    /**
+     * CVE-2026-19203: a CRLF that is split across two buffers
+     * is not a bare LF, and must be accepted.
+     */
+    @Test
+    public void testChunkCRLFSplitAcrossBuffers()
+    {
+        String[] buffers = {
+            "POST /chunk HTTP/1.1\r\n" +
+                "Host: localhost\r\n" +
+                "Transfer-Encoding: chunked\r\n" +
+                "\r\n" +
+                "1;a=b\r",
+            "\nX\r",
+            "\n0\r",
+            "\nT: v\r",
+            "\n\r",
+            "\n"
+        };
+        HttpParser.RequestHandler handler = new Handler();
+        HttpParser parser = new HttpParser(handler);
+        for (String buffer : buffers)
+        {
+            ByteBuffer bytes = BufferUtil.toBuffer(buffer);
+            while (bytes.hasRemaining() && !parser.isState(State.END) && !parser.isState(State.CLOSE))
+            {
+                parser.parseNext(bytes);
+            }
+        }
+
+        assertNull(_bad);
+        assertFalse(_early);
+        assertEquals("X", _content);
+        assertEquals(1, _trailers.size());
+        assertEquals("T", _trailers.get(0).getName());
+        assertTrue(_messageCompleted);
+    }
+
     @Test
     public void testChunkLineFeedTerminationRequiredByDefaultModes()
     {
