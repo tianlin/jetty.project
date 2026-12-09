@@ -69,6 +69,7 @@ public class ConstraintSecurityHandler extends SecurityHandler implements Constr
     private final Set<String> _roles = new CopyOnWriteArraySet<>();
     private volatile PathMap<Map<String, RoleInfo>> _constraintMap = new PathMap<>();
     // Not null only while the constraint mappings are being rebuilt.
+    // Accessed only while holding the lock on this, once started.
     private PathMap<Map<String, RoleInfo>> _rebuiltConstraintMap;
     private boolean _denyUncoveredMethods = false;
 
@@ -401,7 +402,14 @@ public class ConstraintSecurityHandler extends SecurityHandler implements Constr
         }
 
         if (isStarted())
-            processConstraintMapping(mapping);
+        {
+            // Wait for a concurrent rebuild of the mappings to complete,
+            // so that this mapping is processed into the rebuilt mappings.
+            synchronized (this)
+            {
+                processConstraintMapping(mapping);
+            }
+        }
     }
 
     /**
@@ -414,13 +422,18 @@ public class ConstraintSecurityHandler extends SecurityHandler implements Constr
         boolean modified = _roles.add(role);
         if (isStarted() && modified)
         {
-            // Add the new role to currently defined any role role infos
-            for (Map<String, RoleInfo> map : _constraintMap.values())
+            // Wait for a concurrent rebuild of the mappings to complete,
+            // so that the role is added to the rebuilt mappings.
+            synchronized (this)
             {
-                for (RoleInfo info : map.values())
+                // Add the new role to currently defined any role role infos
+                for (Map<String, RoleInfo> map : _constraintMap.values())
                 {
-                    if (info.isAnyRole())
-                        info.addRole(role);
+                    for (RoleInfo info : map.values())
+                    {
+                        if (info.isAnyRole())
+                            info.addRole(role);
+                    }
                 }
             }
         }

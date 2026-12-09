@@ -24,6 +24,9 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 import org.eclipse.jetty.server.Server;
@@ -44,6 +47,7 @@ import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Tests of constraints with http-method-omission, for
@@ -457,5 +461,129 @@ public class ConstraintMethodOmissionTest
         assertThat(_security.prepareConstraintInfo("/old/foo", "GET"), is(nullValue()));
         assertThat(_security.prepareConstraintInfo("/test/foo", "POST").isForbidden(), is(false));
         assertThat(_security.prepareConstraintInfo("/new/foo", "GET").isForbidden(), is(true));
+    }
+
+    /**
+     * A ConstraintSecurityHandler that, once armed, pauses the next rebuild of the
+     * constraints right after processing the mapping for the given path spec.
+     */
+    private static class PausingSecurityHandler extends ConstraintSecurityHandler
+    {
+        private final String _pausePathSpec;
+        private final CountDownLatch _paused = new CountDownLatch(1);
+        private final CountDownLatch _resume = new CountDownLatch(1);
+        private volatile boolean _armed;
+
+        private PausingSecurityHandler(String pausePathSpec)
+        {
+            _pausePathSpec = pausePathSpec;
+        }
+
+        @Override
+        protected void processConstraintMapping(ConstraintMapping mapping)
+        {
+            super.processConstraintMapping(mapping);
+            if (_armed && _pausePathSpec.equals(mapping.getPathSpec()))
+            {
+                _armed = false;
+                _paused.countDown();
+                try
+                {
+                    _resume.await(10, TimeUnit.SECONDS);
+                }
+                catch (InterruptedException e)
+                {
+                    throw new RuntimeException(e);
+                }
+            }
+        }
+    }
+
+    private static Thread startThread(Runnable runnable, AtomicReference<Throwable> failure)
+    {
+        Thread thread = new Thread(() ->
+        {
+            try
+            {
+                runnable.run();
+            }
+            catch (Throwable x)
+            {
+                failure.compareAndSet(null, x);
+            }
+        });
+        thread.start();
+        return thread;
+    }
+
+    private PausingSecurityHandler startPausingSecurityHandler(List<ConstraintMapping> mappings) throws Exception
+    {
+        ContextHandler contextHandler = new ContextHandler("/ctx");
+        _server.setHandler(contextHandler);
+        PausingSecurityHandler security = new PausingSecurityHandler("/any/*");
+        contextHandler.setHandler(security);
+        security.setConstraintMappings(mappings, Collections.singleton("admin"));
+        _server.start();
+        return security;
+    }
+
+    private static Constraint newAnyRoleConstraint()
+    {
+        Constraint constraint = new Constraint();
+        constraint.setAuthenticate(true);
+        constraint.setRoles(new String[]{Constraint.ANY_ROLE});
+        constraint.setName("anyRole");
+        return constraint;
+    }
+
+    /**
+     * A role added while the constraints are being rebuilt is not lost.
+     */
+    @Test
+    public void testAddRoleWhileRebuildingMappings() throws Exception
+    {
+        List<ConstraintMapping> mappings = Collections.singletonList(newMapping("/any/*", newAnyRoleConstraint()));
+        PausingSecurityHandler security = startPausingSecurityHandler(mappings);
+
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        security._armed = true;
+        Thread rebuild = startThread(() -> security.setConstraintMappings(mappings, Collections.singleton("admin")), failure);
+        assertTrue(security._paused.await(10, TimeUnit.SECONDS));
+
+        Thread addRole = startThread(() -> security.addRole("late"), failure);
+        addRole.join(500);
+        security._resume.countDown();
+        rebuild.join(10000);
+        addRole.join(10000);
+        assertThat(failure.get(), is(nullValue()));
+
+        assertThat(security.prepareConstraintInfo("/any/foo", "GET").getRoles(), containsInAnyOrder("admin", "late"));
+    }
+
+    /**
+     * A constraint added while the constraints are being rebuilt waits for the rebuild
+     * to complete, and is then applied.
+     */
+    @Test
+    public void testAddConstraintMappingWhileRebuildingMappings() throws Exception
+    {
+        List<ConstraintMapping> mappings = Collections.singletonList(newMapping("/any/*", newAnyRoleConstraint()));
+        PausingSecurityHandler security = startPausingSecurityHandler(mappings);
+
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        security._armed = true;
+        Thread rebuild = startThread(() -> security.setConstraintMappings(mappings, Collections.singleton("admin")), failure);
+        assertTrue(security._paused.await(10, TimeUnit.SECONDS));
+
+        Thread add = startThread(() -> security.addConstraintMapping(newMapping("/late/*", newForbidConstraint())), failure);
+        add.join(500);
+        assertTrue(add.isAlive(), "addConstraintMapping() must wait for the rebuild to complete");
+        security._resume.countDown();
+        rebuild.join(10000);
+        add.join(10000);
+        assertThat(failure.get(), is(nullValue()));
+
+        assertThat(security.prepareConstraintInfo("/late/foo", "GET").isForbidden(), is(true));
+        assertThat(security.prepareConstraintInfo("/any/foo", "GET").isChecked(), is(true));
     }
 }
