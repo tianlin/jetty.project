@@ -97,7 +97,7 @@ public class URIUtilTest
         "/a+b|/a%2Bb",
         "/a=b|/a%3Db",
         "/a+b&c=d? /foo|/a%2Bb%26c%3Dd? /foo",
-        "/caf\u00e9|/caf%C3%A9"
+        "/café|/caf%C3%A9"
     })
     public void testEncodePathForQuery(String path, String expected)
     {
