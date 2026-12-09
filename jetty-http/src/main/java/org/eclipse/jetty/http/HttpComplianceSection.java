@@ -41,7 +41,10 @@ public enum HttpComplianceSection
     NO_AMBIGUOUS_PATH_ENCODING("https://tools.ietf.org/html/rfc3986#section-3.3", "Ambiguous URI path encoding"),
     NO_MISMATCHED_AUTHORITY(
         "https://datatracker.ietf.org/doc/html/rfc9112#name-reconstructing-the-target-uri",
-        "Request authority must match Host");
+        "Request authority must match Host"),
+    NO_LF_CHUNK_TERMINATION(
+        "https://datatracker.ietf.org/doc/html/rfc9112#name-chunked-transfer-coding",
+        "Chunk lines must be terminated by CRLF");
 
     final String url;
     final String description;

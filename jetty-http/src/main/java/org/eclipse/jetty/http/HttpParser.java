@@ -475,6 +475,11 @@ public class HttpParser
                 throw new IllegalCharacterException(_state, t, buffer);
 
             case LF:
+                // The lines of the chunked framing (chunk-size, chunk-ext,
+                // last-chunk and trailers) must be terminated by CRLF.
+                if (!_cr && (_state == State.CHUNK_SIZE || _state == State.TRAILER) &&
+                    complianceViolation(HttpComplianceSection.NO_LF_CHUNK_TERMINATION))
+                    throw new BadMessageException("Bad chunk EOL");
                 _cr = false;
                 break;
 

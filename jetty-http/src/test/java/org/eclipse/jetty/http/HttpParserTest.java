@@ -1243,6 +1243,98 @@ public class HttpParserTest
         assertTrue(parser.isState(State.CLOSE));
     }
 
+    /**
+     * CVE-2026-19203: chunk framing lines (chunk-size, chunk extensions,
+     * last chunk and trailers) must be terminated by CRLF, not by a bare LF.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {
+        // chunk-size line terminated by LF
+        "1\nX\r\n0\r\n\r\n",
+        // chunk extension name terminated by LF
+        "1;a\nX\r\n0\r\n\r\n",
+        // chunk extension value terminated by LF
+        "1;a=b\nX\r\n0\r\n\r\n",
+        // quoted chunk extension value terminated by LF
+        "1;a=\"b\"\nX\r\n0\r\n\r\n",
+        // advisory PoC shape: extension name made of a single tchar
+        "1;!\nX\r\n0\r\n\r\n",
+        // last chunk terminated by LF
+        "1\r\nX\r\n0\n\r\n",
+        // end of (empty) trailers terminated by LF
+        "1\r\nX\r\n0\r\n\n",
+        // trailer field terminated by LF
+        "1\r\nX\r\n0\r\nT: v\n\r\n",
+        // end of trailers terminated by LF
+        "1\r\nX\r\n0\r\nT: v\r\n\n"
+    })
+    public void testBadChunkLineFeedTermination(String body)
+    {
+        ByteBuffer buffer = BufferUtil.toBuffer(
+            "POST /chunk HTTP/1.1\r\n" +
+                "Host: localhost\r\n" +
+                "Transfer-Encoding: chunked\r\n" +
+                "\r\n" +
+                body);
+        HttpParser.RequestHandler handler = new Handler();
+        HttpParser parser = new HttpParser(handler);
+        parseAll(parser, buffer);
+
+        assertEquals("POST", _methodOrVersion);
+        assertEquals("/chunk", _uriOrStatus);
+        assertTrue(_early);
+        assertFalse(_messageCompleted);
+        assertTrue(parser.isState(State.CLOSE));
+    }
+
+    /**
+     * CVE-2026-19203: the legacy compliance modes still accept a bare LF
+     * as the terminator of chunk framing lines.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "1\nX\r\n0\r\n\r\n",
+        "1;a\nX\r\n0\r\n\r\n",
+        "1;a=b\nX\r\n0\r\n\r\n",
+        "1;a=\"b\"\nX\r\n0\r\n\r\n",
+        "1\r\nX\r\n0\n\r\n",
+        "1\r\nX\r\n0\r\n\n",
+        "1\r\nX\r\n0\r\nT: v\n\r\n",
+        "1\r\nX\r\n0\r\nT: v\r\n\n"
+    })
+    public void testLegacyChunkLineFeedTermination(String body)
+    {
+        for (HttpCompliance compliance : new HttpCompliance[]{HttpCompliance.RFC7230_LEGACY, HttpCompliance.RFC2616_LEGACY, HttpCompliance.LEGACY})
+        {
+            init();
+            ByteBuffer buffer = BufferUtil.toBuffer(
+                "POST /chunk HTTP/1.1\r\n" +
+                    "Host: localhost\r\n" +
+                    "Transfer-Encoding: chunked\r\n" +
+                    "\r\n" +
+                    body);
+            HttpParser.RequestHandler handler = new Handler();
+            HttpParser parser = new HttpParser(handler, -1, compliance);
+            parseAll(parser, buffer);
+
+            assertNull(_bad, compliance.name());
+            assertFalse(_early, compliance.name());
+            assertEquals("X", _content, compliance.name());
+            assertTrue(_messageCompleted, compliance.name());
+        }
+    }
+
+    @Test
+    public void testChunkLineFeedTerminationRequiredByDefaultModes()
+    {
+        assertTrue(HttpCompliance.RFC7230.sections().contains(HttpComplianceSection.NO_LF_CHUNK_TERMINATION));
+        assertTrue(HttpCompliance.RFC7230_NO_AMBIGUOUS_URIS.sections().contains(HttpComplianceSection.NO_LF_CHUNK_TERMINATION));
+        assertTrue(HttpCompliance.RFC2616.sections().contains(HttpComplianceSection.NO_LF_CHUNK_TERMINATION));
+        assertFalse(HttpCompliance.RFC7230_LEGACY.sections().contains(HttpComplianceSection.NO_LF_CHUNK_TERMINATION));
+        assertFalse(HttpCompliance.RFC2616_LEGACY.sections().contains(HttpComplianceSection.NO_LF_CHUNK_TERMINATION));
+        assertFalse(HttpCompliance.LEGACY.sections().contains(HttpComplianceSection.NO_LF_CHUNK_TERMINATION));
+    }
+
     @Test
     public void testBadChunkExtensionTooLarge()
     {
