@@ -214,6 +214,29 @@ public class SessionAuthenticationPersistenceTest
     }
 
     @Test
+    public void testLegacySerializationIsMigratedWhenSerializedAgain() throws Exception
+    {
+        _loginService.putUser("foo", new Password("legacy-password"), new String[]{"boss", "worker"});
+        _server.start();
+        SessionAuthentication legacy = (SessionAuthentication)deserialize(Base64.getDecoder().decode(LEGACY_SESSION_AUTHENTICATION));
+
+        // The session store writes the session again, for example at the end of the request.
+        byte[] bytes = serialize(legacy);
+        assertThat(asString(bytes), not(containsString("legacy-password")));
+        int logins = _loginService.logins.get();
+
+        SessionAuthentication restored = (SessionAuthentication)deserialize(bytes);
+
+        // Restored with the roles that were written, without the credentials and without login.
+        assertEquals(logins, _loginService.logins.get());
+        UserIdentity identity = restored.getUserIdentity();
+        assertEquals("foo", identity.getUserPrincipal().getName());
+        assertTrue(restored.isUserInRole(null, "boss"));
+        assertTrue(restored.isUserInRole(null, "worker"));
+        assertFalse(restored.isUserInRole(null, "other"));
+    }
+
+    @Test
     public void testPersistAuthenticationCredentials() throws Exception
     {
         _security.setPersistAuthenticationCredentials(true);

@@ -63,7 +63,8 @@ public class SessionAuthentication extends AbstractUserAuthentication
 
     private final String _name;
     private final Object _credentials;
-    private final String[] _roles;
+    // Not final, so that it can be set when an authentication in the legacy format is restored.
+    private String[] _roles;
     private transient HttpSession _session;
     private transient boolean _persistAuthenticationCredentials;
 
@@ -175,6 +176,10 @@ public class SessionAuthentication extends AbstractUserAuthentication
             }
 
             _userIdentity = loginService.login(_name, _credentials, null);
+            // An authentication in the legacy format has no roles: record them, so that if it is
+            // serialized again without the credentials, it can still be restored without login.
+            if (_roles == null && _userIdentity != null)
+                _roles = getRoles(_userIdentity);
             if (LOG.isDebugEnabled())
                 LOG.debug("Deserialized and relogged in {}", this);
         }
