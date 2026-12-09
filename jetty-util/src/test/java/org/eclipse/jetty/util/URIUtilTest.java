@@ -88,6 +88,29 @@ public class URIUtilTest
         assertEquals(-1, URIUtil.getDefaultPortForScheme(null));
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+        "/|/",
+        "/a/b|/a/b",
+        "/a b/c|/a b/c",
+        "/a&b|/a%26b",
+        "/a+b|/a%2Bb",
+        "/a=b|/a%3Db",
+        "/a+b&c=d? /foo|/a%2Bb%26c%3Dd? /foo",
+        "/caf\u00e9|/caf%C3%A9"
+    })
+    public void testEncodePathForQuery(String path, String expected)
+    {
+        assertEquals(expected, URIUtil.encodePathForQuery(path));
+    }
+
+    @Test
+    public void testEncodePathForQueryEmpty()
+    {
+        assertEquals("", URIUtil.encodePathForQuery(""));
+        assertEquals(null, URIUtil.encodePathForQuery(null));
+    }
+
     public static Stream<Arguments> encodePathSource()
     {
         // @checkstyle-disable-check : AvoidEscapedUnicodeCharactersCheck

@@ -35,6 +35,7 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
 import org.eclipse.jetty.util.StringUtil;
+import org.eclipse.jetty.util.URIUtil;
 
 /**
  * Inspired by nginx's try_files functionality.
@@ -133,7 +134,16 @@ public class TryFilesFilter implements Filter
             path += info;
         if (!path.startsWith("/"))
             path = "/" + path;
-        return StringUtil.replace(value, "$path", path);
+        int p = value.indexOf("$path");
+        if (p < 0)
+            return value;
+        int q = value.indexOf('?');
+        if (q < 0)
+            return StringUtil.replace(value, "$path", path);
+        // The path is decoded: when it is interpolated in the query it
+        // must be encoded, otherwise it could inject query parameters.
+        return StringUtil.replace(value.substring(0, q), "$path", path) +
+            StringUtil.replace(value.substring(q), "$path", URIUtil.encodePathForQuery(path));
     }
 
     @Override

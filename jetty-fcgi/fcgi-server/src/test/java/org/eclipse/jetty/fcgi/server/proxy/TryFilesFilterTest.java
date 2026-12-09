@@ -20,6 +20,7 @@ package org.eclipse.jetty.fcgi.server.proxy;
 
 import java.io.IOException;
 import java.util.EnumSet;
+import java.util.Map;
 import javax.servlet.DispatcherType;
 import javax.servlet.ServletException;
 import javax.servlet.http.HttpServlet;
@@ -105,6 +106,31 @@ public class TryFilesFilterTest
         ContentResponse response = client.newRequest("localhost", sslConnector.getLocalPort())
             .scheme("https")
             .path(path)
+            .send();
+
+        assertEquals(200, response.getStatus());
+    }
+
+    /**
+     * CVE-2026-76182: the decoded request path interpolated in the query of
+     * the fallback URI must not be able to inject additional query parameters.
+     */
+    @Test
+    public void testTryFilesWithQuery() throws Exception
+    {
+        prepare(new HttpServlet()
+        {
+            @Override
+            protected void doGet(HttpServletRequest req, HttpServletResponse resp)
+            {
+                Map<String, String[]> params = req.getParameterMap();
+                assertEquals(1, params.size());
+                assertEquals("/a+b&c=d? /foo", req.getParameter("p"));
+            }
+        });
+
+        ContentResponse response = client.newRequest("localhost", connector.getLocalPort())
+            .path("/a+b&c=d%3F%20/foo")
             .send();
 
         assertEquals(200, response.getStatus());
