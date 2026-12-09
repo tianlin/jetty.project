@@ -25,7 +25,6 @@ import java.nio.ByteBuffer;
 import java.nio.channels.SelectableChannel;
 import java.nio.channels.SelectionKey;
 import java.nio.channels.SocketChannel;
-import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -50,6 +49,7 @@ import org.eclipse.jetty.server.HttpConnection;
 import org.eclipse.jetty.server.HttpTransport;
 import org.eclipse.jetty.server.Request;
 import org.eclipse.jetty.server.handler.HandlerWrapper;
+import org.eclipse.jetty.util.AsciiLowerCaseSet;
 import org.eclipse.jetty.util.Callback;
 import org.eclipse.jetty.util.HostPort;
 import org.eclipse.jetty.util.Promise;
@@ -65,8 +65,9 @@ public class ConnectHandler extends HandlerWrapper
 {
     protected static final Logger LOG = Log.getLogger(ConnectHandler.class);
 
-    private final Set<String> whiteList = new HashSet<>();
-    private final Set<String> blackList = new HashSet<>();
+    // Host names are case insensitive, so the lists store and match them in lower case.
+    private final Set<String> whiteList = new AsciiLowerCaseSet();
+    private final Set<String> blackList = new AsciiLowerCaseSet();
     private Executor executor;
     private Scheduler scheduler;
     private ByteBufferPool bufferPool;

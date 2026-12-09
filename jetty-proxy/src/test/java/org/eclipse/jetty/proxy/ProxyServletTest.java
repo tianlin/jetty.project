@@ -26,7 +26,9 @@ import java.io.OutputStream;
 import java.io.PrintWriter;
 import java.net.ConnectException;
 import java.net.HttpCookie;
+import java.net.Socket;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -78,6 +80,7 @@ import org.eclipse.jetty.http.HttpHeaderValue;
 import org.eclipse.jetty.http.HttpMethod;
 import org.eclipse.jetty.http.HttpScheme;
 import org.eclipse.jetty.http.HttpStatus;
+import org.eclipse.jetty.http.HttpTester;
 import org.eclipse.jetty.http.HttpVersion;
 import org.eclipse.jetty.server.HttpConfiguration;
 import org.eclipse.jetty.server.HttpConnectionFactory;
@@ -684,6 +687,74 @@ public class ProxyServletTest
             .timeout(5, TimeUnit.SECONDS)
             .send();
         assertEquals(200, response.getStatus());
+    }
+
+    /**
+     * CVE-2026-18660: DNS host names are case insensitive,
+     * so must be the matching of black listed hosts.
+     */
+    @ParameterizedTest
+    @MethodSource("impls")
+    public void testProxyBlackListIsCaseInsensitive(Class<? extends ProxyServlet> proxyServletClass) throws Exception
+    {
+        startServer(new EmptyHttpServlet());
+        startProxy(proxyServletClass);
+        int port = serverConnector.getLocalPort();
+        proxyServlet.getBlackListHosts().add("localhost:" + port);
+
+        assertEquals(403, proxyRequestStatus("LOCALHOST:" + port));
+        assertEquals(403, proxyRequestStatus("localhost:" + port));
+        assertEquals(200, proxyRequestStatus("127.0.0.1:" + port));
+    }
+
+    @ParameterizedTest
+    @MethodSource("impls")
+    public void testProxyBlackListInitParameterIsCaseInsensitive(Class<? extends ProxyServlet> proxyServletClass) throws Exception
+    {
+        startServer(new EmptyHttpServlet());
+        int port = serverConnector.getLocalPort();
+        Map<String, String> initParams = new HashMap<>();
+        initParams.put("blackList", "LocalHost:" + port);
+        startProxy(proxyServletClass, initParams);
+
+        assertEquals(403, proxyRequestStatus("LOCALHOST:" + port));
+        assertEquals(403, proxyRequestStatus("localhost:" + port));
+        assertEquals(200, proxyRequestStatus("127.0.0.1:" + port));
+    }
+
+    @ParameterizedTest
+    @MethodSource("impls")
+    public void testProxyWhiteListIsCaseInsensitive(Class<? extends ProxyServlet> proxyServletClass) throws Exception
+    {
+        startServer(new EmptyHttpServlet());
+        startProxy(proxyServletClass);
+        int port = serverConnector.getLocalPort();
+        proxyServlet.getWhiteListHosts().add("localhost:" + port);
+
+        assertEquals(200, proxyRequestStatus("LOCALHOST:" + port));
+        assertEquals(403, proxyRequestStatus("127.0.0.1:" + port));
+    }
+
+    /**
+     * Sends a raw request to the proxy, so that the case of the
+     * host is exactly that given, and returns the response status.
+     */
+    private int proxyRequestStatus(String hostPort) throws Exception
+    {
+        try (Socket socket = new Socket("localhost", proxyConnector.getLocalPort()))
+        {
+            socket.setSoTimeout(5000);
+            String request =
+                "GET http://" + hostPort + "/ HTTP/1.1\r\n" +
+                    "Host: " + hostPort + "\r\n" +
+                    "Connection: close\r\n" +
+                    "\r\n";
+            OutputStream output = socket.getOutputStream();
+            output.write(request.getBytes(StandardCharsets.UTF_8));
+            output.flush();
+            HttpTester.Response response = HttpTester.parseResponse(HttpTester.from(socket.getInputStream()));
+            return response.getStatus();
+        }
     }
 
     @ParameterizedTest

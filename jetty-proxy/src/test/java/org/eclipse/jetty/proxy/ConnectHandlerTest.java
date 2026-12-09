@@ -205,6 +205,65 @@ public class ConnectHandlerTest extends AbstractConnectHandlerTest
         }
     }
 
+    /**
+     * CVE-2026-18660: DNS host names are case insensitive,
+     * so must be the matching of black listed hosts.
+     */
+    @Test
+    public void testProxyBlackListIsCaseInsensitive() throws Exception
+    {
+        int port = serverConnector.getLocalPort();
+        connectHandler.getBlackListHosts().add("localhost:" + port);
+
+        String hostPort = "LOCALHOST:" + port;
+        String request =
+            "CONNECT " + hostPort + " HTTP/1.1\r\n" +
+                "Host: " + hostPort + "\r\n" +
+                "\r\n";
+        try (Socket socket = newSocket())
+        {
+            OutputStream output = socket.getOutputStream();
+            InputStream input = socket.getInputStream();
+
+            output.write(request.getBytes(StandardCharsets.UTF_8));
+            output.flush();
+
+            // Expect 403 from the CONNECT request
+            HttpTester.Input in = HttpTester.from(input);
+            HttpTester.Response response = HttpTester.parseResponse(in);
+            assertEquals(HttpStatus.FORBIDDEN_403, response.getStatus());
+
+            // Socket should be closed
+            assertEquals(-1, input.read());
+        }
+    }
+
+    @Test
+    public void testProxyWhiteListIsCaseInsensitive() throws Exception
+    {
+        int port = serverConnector.getLocalPort();
+        connectHandler.getWhiteListHosts().add("LocalHost:" + port);
+
+        String hostPort = "localhost:" + port;
+        String request =
+            "CONNECT " + hostPort + " HTTP/1.1\r\n" +
+                "Host: " + hostPort + "\r\n" +
+                "\r\n";
+        try (Socket socket = newSocket())
+        {
+            OutputStream output = socket.getOutputStream();
+            InputStream input = socket.getInputStream();
+
+            output.write(request.getBytes(StandardCharsets.UTF_8));
+            output.flush();
+
+            // Expect 200 from the CONNECT request
+            HttpTester.Input in = HttpTester.from(input);
+            HttpTester.Response response = HttpTester.parseResponse(in);
+            assertEquals(HttpStatus.OK_200, response.getStatus());
+        }
+    }
+
     @Test
     public void testProxyBlackList() throws Exception
     {

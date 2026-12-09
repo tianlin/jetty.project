@@ -50,6 +50,7 @@ import org.eclipse.jetty.http.HttpField;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpHeaderValue;
 import org.eclipse.jetty.http.HttpStatus;
+import org.eclipse.jetty.util.AsciiLowerCaseSet;
 import org.eclipse.jetty.util.HttpCookieStore;
 import org.eclipse.jetty.util.ProcessorUtils;
 import org.eclipse.jetty.util.StringUtil;
@@ -104,8 +105,9 @@ public abstract class AbstractProxyServlet extends HttpServlet
         HOP_HEADERS = Collections.unmodifiableSet(hopHeaders);
     }
 
-    private final Set<String> _whiteList = new HashSet<>();
-    private final Set<String> _blackList = new HashSet<>();
+    // Host names are case insensitive, so the lists store and match them in lower case.
+    private final Set<String> _whiteList = new AsciiLowerCaseSet();
+    private final Set<String> _blackList = new AsciiLowerCaseSet();
     protected Logger _log;
     private boolean _preserveHost;
     private String _hostHeader;
