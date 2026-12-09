@@ -61,6 +61,7 @@ import org.eclipse.jetty.security.authentication.BasicAuthenticator;
 import org.eclipse.jetty.security.authentication.DigestAuthenticator;
 import org.eclipse.jetty.server.Handler;
 import org.eclipse.jetty.server.Server;
+import org.eclipse.jetty.server.handler.AbstractHandler;
 import org.eclipse.jetty.toolchain.test.MavenTestingUtils;
 import org.eclipse.jetty.util.Attributes;
 import org.eclipse.jetty.util.IO;
@@ -590,6 +591,55 @@ public class HttpClientAuthenticationTest extends AbstractHttpClientServerTest
             });
 
         assertTrue(latch.await(5, TimeUnit.SECONDS));
+    }
+
+    /**
+     * CVE-2026-76184: credentials scoped to a path must not be sent to a sibling
+     * path reached through a redirect whose location contains dot segments.
+     */
+    @ParameterizedTest
+    @ArgumentsSource(ScenarioProvider.class)
+    public void testScopedCredentialsNotSentAfterRedirectWithDotSegments(Scenario scenario) throws Exception
+    {
+        AtomicReference<String> scopedAuthorization = new AtomicReference<>();
+        AtomicReference<String> siblingAuthorization = new AtomicReference<>();
+        AtomicInteger siblingRequests = new AtomicInteger();
+        start(scenario, new AbstractHandler()
+        {
+            @Override
+            public void handle(String target, org.eclipse.jetty.server.Request baseRequest, HttpServletRequest request, HttpServletResponse response)
+            {
+                baseRequest.setHandled(true);
+                String authorization = request.getHeader(HttpHeader.AUTHORIZATION.asString());
+                if ("/private/login".equals(target))
+                {
+                    scopedAuthorization.set(authorization);
+                    response.setStatus(HttpStatus.FOUND_302);
+                    response.setHeader(HttpHeader.LOCATION.asString(), "/private/../privateevil/collect");
+                }
+                else if ("/privateevil/collect".equals(target))
+                {
+                    siblingRequests.incrementAndGet();
+                    siblingAuthorization.set(authorization);
+                }
+            }
+        });
+
+        URI scope = URI.create(scenario.getScheme() + "://localhost:" + connector.getLocalPort() + "/private/");
+        client.getAuthenticationStore().addAuthenticationResult(new BasicAuthentication.BasicResult(scope, "user", "password"));
+
+        ContentResponse response = client.newRequest("localhost", connector.getLocalPort())
+            .scheme(scenario.getScheme())
+            .path("/private/login")
+            .timeout(5, TimeUnit.SECONDS)
+            .send();
+
+        assertEquals(200, response.getStatus());
+        // The credentials are sent within their scope ...
+        assertNotNull(scopedAuthorization.get());
+        // ... but not to the sibling path the redirect leads to.
+        assertEquals(1, siblingRequests.get());
+        assertNull(siblingAuthorization.get());
     }
 
     @ParameterizedTest
