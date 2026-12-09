@@ -539,14 +539,15 @@ public class ConstraintSecurityHandler extends SecurityHandler implements Constr
         if (ri == null)
         {
             ri = new RoleInfo();
-            ri.setForbidden(mapping.getConstraint().isForbidden());
+            mappings.put(omissionsKey, ri);
         }
-        boolean forbidden = ri.isForbidden();
-        configureRoleInfo(ri, mapping);
         // Maintain the forbidden state if previously seen.
-        if (forbidden)
-            ri.setForbidden(true);
-        mappings.put(omissionsKey, ri);
+        // Unlike upstream, do not call setForbidden(true) again after configureRoleInfo():
+        // it would clear the data constraint, which prepareConstraintInfo() needs to
+        // combine this RoleInfo with the other constraints that apply to a request.
+        if (ri.isForbidden())
+            return;
+        configureRoleInfo(ri, mapping);
     }
 
     /**

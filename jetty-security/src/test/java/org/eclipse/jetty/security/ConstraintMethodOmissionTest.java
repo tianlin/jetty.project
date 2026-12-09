@@ -331,6 +331,63 @@ public class ConstraintMethodOmissionTest
         assertThat(httpMethod + " forbidden", roleInfo.isForbidden(), is(expectedForbidden));
     }
 
+    private static Constraint newAdminConstraint()
+    {
+        Constraint constraint = new Constraint();
+        constraint.setAuthenticate(true);
+        constraint.setRoles(new String[]{"admin"});
+        constraint.setName("admin");
+        return constraint;
+    }
+
+    public static Stream<Arguments> forbiddenOmissionWithOtherConstraintCases()
+    {
+        return Stream.of(
+            // Another constraint with different omissions; DELETE is covered by both.
+            Arguments.of(Arrays.asList(
+                newOmissionMapping("/test/*", newForbidConstraint(), "GET"),
+                newOmissionMapping("/test/*", newAdminConstraint(), "POST")), "DELETE"),
+            Arguments.of(Arrays.asList(
+                newOmissionMapping("/test/*", newAdminConstraint(), "POST"),
+                newOmissionMapping("/test/*", newForbidConstraint(), "GET")), "DELETE"),
+            // Another constraint for all methods; POST is covered by both.
+            Arguments.of(Arrays.asList(
+                newOmissionMapping("/test/*", newForbidConstraint(), "GET"),
+                newMapping("/test/*", newAdminConstraint())), "POST"),
+            Arguments.of(Arrays.asList(
+                newMapping("/test/*", newAdminConstraint()),
+                newOmissionMapping("/test/*", newForbidConstraint(), "GET")), "POST"),
+            // The same forbidden omissions twice, then another constraint.
+            Arguments.of(Arrays.asList(
+                newOmissionMapping("/test/*", newForbidConstraint(), "GET"),
+                newOmissionMapping("/test/*", newForbidConstraint(), "GET"),
+                newOmissionMapping("/test/*", newAdminConstraint(), "POST")), "DELETE"),
+            // An allowed constraint made forbidden by one with the same omissions, then another constraint.
+            Arguments.of(Arrays.asList(
+                newOmissionMapping("/test/*", newAllowConstraint(), "GET"),
+                newOmissionMapping("/test/*", newForbidConstraint(), "GET"),
+                newOmissionMapping("/test/*", newAdminConstraint(), "POST")), "DELETE")
+        );
+    }
+
+    /**
+     * A forbidden constraint with an http-method-omission, combined with another constraint
+     * that also applies to the request, is forbidden (and does not fail).
+     */
+    @ParameterizedTest
+    @MethodSource("forbiddenOmissionWithOtherConstraintCases")
+    public void testForbiddenMethodOmissionWithOtherConstraint(List<ConstraintMapping> mappings, String httpMethod) throws Exception
+    {
+        _security.setConstraintMappings(mappings, Collections.singleton("admin"));
+        _server.start();
+
+        RoleInfo roleInfo = _security.prepareConstraintInfo("/test/foo", httpMethod);
+        assertThat(httpMethod + " forbidden", roleInfo.isForbidden(), is(true));
+        // GET is omitted by the forbidden constraint, so it is not forbidden.
+        roleInfo = _security.prepareConstraintInfo("/test/foo", "GET");
+        assertThat("GET forbidden", roleInfo.isForbidden(), is(false));
+    }
+
     /**
      * A constraint added when started is combined with a previous constraint with the same http-method-omission.
      */
