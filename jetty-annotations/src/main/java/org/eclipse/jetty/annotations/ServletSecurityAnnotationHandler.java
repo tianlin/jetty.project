@@ -19,7 +19,9 @@
 package org.eclipse.jetty.annotations;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import javax.servlet.ServletSecurityElement;
 import javax.servlet.annotation.ServletSecurity;
 import javax.servlet.annotation.ServletSecurity.EmptyRoleSemantic;
@@ -31,6 +33,7 @@ import org.eclipse.jetty.security.ConstraintMapping;
 import org.eclipse.jetty.security.ConstraintSecurityHandler;
 import org.eclipse.jetty.servlet.ServletHolder;
 import org.eclipse.jetty.servlet.ServletMapping;
+import org.eclipse.jetty.util.StringUtil;
 import org.eclipse.jetty.util.log.Log;
 import org.eclipse.jetty.util.log.Logger;
 import org.eclipse.jetty.util.security.Constraint;
@@ -81,26 +84,37 @@ public class ServletSecurityAnnotationHandler extends AbstractIntrospectableAnno
         if (servletSecurity == null)
             return;
 
-        //If there are already constraints defined (ie from web.xml) that match any
-        //of the url patterns defined for this servlet, then skip the security annotation.
-
         List<ServletMapping> servletMappings = getServletMappings(clazz.getCanonicalName());
-        List<ConstraintMapping> constraintMappings = ((ConstraintAware)_context.getSecurityHandler()).getConstraintMappings();
 
-        if (constraintsExist(servletMappings, constraintMappings))
+        // The path specs that already have constraints defined (i.e. from web.xml).
+        Set<String> existingConstraintMappingPathSpecs = new HashSet<>();
+        List<ConstraintMapping> existingConstraintMappings = ((ConstraintAware)_context.getSecurityHandler()).getConstraintMappings();
+        if (existingConstraintMappings != null)
         {
-            LOG.warn("Constraints already defined for " + clazz.getName() + ", skipping ServletSecurity annotation");
-            return;
+            for (ConstraintMapping mapping : existingConstraintMappings)
+            {
+                String pathSpec = mapping.getPathSpec();
+                if (StringUtil.isNotBlank(pathSpec))
+                    existingConstraintMappingPathSpecs.add(pathSpec);
+            }
         }
 
         //Make a fresh list
-        constraintMappings = new ArrayList<ConstraintMapping>();
+        List<ConstraintMapping> constraintMappings = new ArrayList<ConstraintMapping>();
 
         ServletSecurityElement securityElement = new ServletSecurityElement(servletSecurity);
         for (ServletMapping sm : servletMappings)
         {
             for (String url : sm.getPathSpecs())
             {
+                // Per Servlet Spec 13.4.1 @ServletSecurity: the security-constraint elements
+                // defined in web.xml are authoritative for all exact match url-patterns only,
+                // the annotation still applies to the other url-patterns of the servlet.
+                if (existingConstraintMappingPathSpecs.contains(url))
+                {
+                    LOG.warn("Constraint Mapping already defined for {} on path-spec {}, skipping ServletSecurity annotation", clazz.getName(), url);
+                    continue;
+                }
                 _context.getMetaData().setOrigin("constraint.url." + url, servletSecurity, clazz);
                 constraintMappings.addAll(ConstraintSecurityHandler.createConstraintsWithMappingsForPath(clazz.getName(), url, securityElement));
             }
@@ -160,7 +174,9 @@ public class ServletSecurityAnnotationHandler extends AbstractIntrospectableAnno
      * @param servletMappings the servlet mappings
      * @param constraintMappings the constraint mappings
      * @return true if constraint exists
+     * @deprecated not used, no replacement
      */
+    @Deprecated
     protected boolean constraintsExist(List<ServletMapping> servletMappings, List<ConstraintMapping> constraintMappings)
     {
         boolean exists = false;

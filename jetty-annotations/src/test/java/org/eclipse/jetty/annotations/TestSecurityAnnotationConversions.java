@@ -88,6 +88,56 @@ public class TestSecurityAnnotationConversions
     {
     }
 
+    /**
+     * CVE-2026-18661: a security-constraint of the descriptor is authoritative only
+     * for the url-patterns it lists; the ServletSecurity annotation must still be
+     * applied to the other url-patterns of the same servlet.
+     */
+    @Test
+    public void testWebXmlPathSpecAuthoritative() throws Exception
+    {
+        WebAppContext wac = makeWebAppContext(DenyServlet.class.getCanonicalName(), "denyServlet", new String[]{
+            "/annotation/*", "/descriptor/*"
+        });
+
+        ServletSecurityAnnotationHandler annotationHandler = new ServletSecurityAnnotationHandler(wac);
+        AnnotationIntrospector introspector = new AnnotationIntrospector();
+        introspector.registerHandler(annotationHandler);
+
+        // A constraint as defined by the descriptor for only one of the url-patterns.
+        Constraint descriptorConstraint = new Constraint();
+        descriptorConstraint.setAuthenticate(true);
+        descriptorConstraint.setRoles(new String[]{"admin"});
+        descriptorConstraint.setDataConstraint(Constraint.DC_NONE);
+        ConstraintMapping descriptorMapping = new ConstraintMapping();
+        descriptorMapping.setPathSpec("/descriptor/*");
+        descriptorMapping.setConstraint(descriptorConstraint);
+        ConstraintAware securityHandler = (ConstraintAware)wac.getSecurityHandler();
+        securityHandler.addConstraintMapping(descriptorMapping);
+
+        // The descriptor constraint is kept as is for its url-pattern ...
+        Constraint expectedDescriptorConstraint = new Constraint();
+        expectedDescriptorConstraint.setAuthenticate(true);
+        expectedDescriptorConstraint.setRoles(new String[]{"admin"});
+        expectedDescriptorConstraint.setDataConstraint(Constraint.DC_NONE);
+        // ... and the annotation (deny all) is applied to the other url-pattern.
+        Constraint expectedAnnotationConstraint = new Constraint();
+        expectedAnnotationConstraint.setAuthenticate(true);
+        expectedAnnotationConstraint.setDataConstraint(Constraint.DC_NONE);
+
+        ConstraintMapping[] expectedMappings = new ConstraintMapping[2];
+        expectedMappings[0] = new ConstraintMapping();
+        expectedMappings[0].setConstraint(expectedDescriptorConstraint);
+        expectedMappings[0].setPathSpec("/descriptor/*");
+        expectedMappings[1] = new ConstraintMapping();
+        expectedMappings[1].setConstraint(expectedAnnotationConstraint);
+        expectedMappings[1].setPathSpec("/annotation/*");
+
+        introspector.introspect(DenyServlet.class);
+
+        compareResults(expectedMappings, securityHandler.getConstraintMappings());
+    }
+
     @Test
     public void testDenyAllOnClass() throws Exception
     {
