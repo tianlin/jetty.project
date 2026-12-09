@@ -75,6 +75,7 @@ public abstract class SecurityHandler extends HandlerWrapper implements Authenti
     private LoginService _loginService;
     private IdentityService _identityService;
     private boolean _renewSession = true;
+    private boolean _persistAuthenticationCredentials = false;
 
     static
     {
@@ -469,6 +470,31 @@ public abstract class SecurityHandler extends HandlerWrapper implements Authenti
     public void setSessionRenewedOnAuthentication(boolean renew)
     {
         _renewSession = renew;
+    }
+
+    @Override
+    public boolean isPersistAuthenticationCredentials()
+    {
+        return _persistAuthenticationCredentials;
+    }
+
+    /**
+     * <p>Sets whether the credentials used to authenticate are persisted with the session.</p>
+     * <p>By default the credentials are not persisted, so that for example a clear text
+     * password is not written to the session store; an authentication restored from the
+     * session store is given the user name and the roles that it had when it was stored,
+     * without asking the {@link LoginService} to login again.</p>
+     * <p>When set to {@code true}, the credentials are written to the session store, and
+     * they are used to login again with the {@link LoginService} when the authentication
+     * is restored from the session store.</p>
+     *
+     * @param persistAuthenticationCredentials whether the authentication credentials are persisted with the session
+     */
+    public void setPersistAuthenticationCredentials(boolean persistAuthenticationCredentials)
+    {
+        if (isStarted())
+            throw new IllegalStateException("Started");
+        _persistAuthenticationCredentials = persistAuthenticationCredentials;
     }
 
     /*

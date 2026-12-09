@@ -173,7 +173,7 @@ public class OpenIdAuthenticator extends LoginAuthenticator
         if (user != null)
         {
             HttpSession session = ((HttpServletRequest)request).getSession();
-            Authentication cached = new SessionAuthentication(getAuthMethod(), user, credentials);
+            Authentication cached = newSessionAuthentication(getAuthMethod(), user, credentials);
             synchronized (session)
             {
                 session.setAttribute(SessionAuthentication.__J_AUTHENTICATED, cached);
@@ -340,8 +340,25 @@ public class OpenIdAuthenticator extends LoginAuthenticator
             if (authentication != null)
             {
                 // Has authentication been revoked?
-                if (authentication instanceof Authentication.User && _loginService != null &&
-                    !_loginService.validate(((Authentication.User)authentication).getUserIdentity()))
+                boolean revoked = false;
+                if (authentication instanceof Authentication.User && _loginService != null)
+                {
+                    UserIdentity userIdentity = ((Authentication.User)authentication).getUserIdentity();
+                    if (!(userIdentity.getUserPrincipal() instanceof OpenIdUserPrincipal))
+                    {
+                        // The authentication was restored from the session store without
+                        // its credentials: reconstruct the OpenIdUserPrincipal from the claims.
+                        @SuppressWarnings("unchecked")
+                        Map<String, Object> claims = (Map<String, Object>)session.getAttribute(CLAIMS);
+                        if (claims != null)
+                        {
+                            OpenIdUserPrincipal userPrincipal = new OpenIdUserPrincipal(new OpenIdCredentials(claims));
+                            userIdentity = new OpenIdUserIdentity(userIdentity.getSubject(), userPrincipal, userIdentity);
+                        }
+                    }
+                    revoked = !_loginService.validate(userIdentity);
+                }
+                if (revoked)
                 {
                     if (LOG.isDebugEnabled())
                         LOG.debug("auth revoked {}", authentication);

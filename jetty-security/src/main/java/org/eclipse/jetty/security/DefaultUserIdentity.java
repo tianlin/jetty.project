@@ -51,6 +51,14 @@ public class DefaultUserIdentity implements UserIdentity
         return _userPrincipal;
     }
 
+    /**
+     * @return the names of the roles of the user
+     */
+    public String[] getRoles()
+    {
+        return _roles == null ? null : _roles.clone();
+    }
+
     @Override
     public boolean isUserInRole(String role, Scope scope)
     {

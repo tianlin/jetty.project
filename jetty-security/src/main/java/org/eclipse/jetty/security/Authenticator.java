@@ -123,6 +123,18 @@ public interface Authenticator
         IdentityService getIdentityService();
 
         boolean isSessionRenewedOnAuthentication();
+
+        /**
+         * Get whether the credentials used to authenticate should be persisted with the session.
+         * This is false by default, so that sensitive credentials are not written to the session store.
+         *
+         * @return true if the authentication credentials should be persisted with the session
+         * @see SecurityHandler#setPersistAuthenticationCredentials(boolean)
+         */
+        default boolean isPersistAuthenticationCredentials()
+        {
+            return false;
+        }
     }
 
     /**

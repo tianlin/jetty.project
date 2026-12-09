@@ -39,6 +39,7 @@ public abstract class LoginAuthenticator implements Authenticator
 
     protected LoginService _loginService;
     protected IdentityService _identityService;
+    private boolean _persistAuthenticationCredentials;
     private boolean _renewSession;
 
     protected LoginAuthenticator()
@@ -94,6 +95,29 @@ public abstract class LoginAuthenticator implements Authenticator
         if (_identityService == null)
             throw new IllegalStateException("No IdentityService for " + this + " in " + configuration);
         _renewSession = configuration.isSessionRenewedOnAuthentication();
+        _persistAuthenticationCredentials = configuration.isPersistAuthenticationCredentials();
+    }
+
+    /**
+     * @return whether the credentials used to authenticate are persisted with the session
+     * @see org.eclipse.jetty.security.SecurityHandler#setPersistAuthenticationCredentials(boolean)
+     */
+    public boolean isPersistAuthenticationCredentials()
+    {
+        return _persistAuthenticationCredentials;
+    }
+
+    /**
+     * Creates the {@link SessionAuthentication} to store in the session of an authenticated user.
+     *
+     * @param method the authentication method
+     * @param user the identity of the authenticated user
+     * @param credentials the credentials used to authenticate
+     * @return a new {@link SessionAuthentication}, that persists the credentials only if so configured
+     */
+    protected SessionAuthentication newSessionAuthentication(String method, UserIdentity user, Object credentials)
+    {
+        return new SessionAuthentication(method, user, credentials, isPersistAuthenticationCredentials());
     }
 
     public LoginService getLoginService()
