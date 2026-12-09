@@ -25,9 +25,12 @@ import java.net.URI;
 import java.net.URLEncoder;
 import java.security.KeyStore;
 import java.security.Principal;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import javax.net.ssl.KeyManager;
@@ -589,6 +592,129 @@ public class ForwardProxyTLSServerTest
                 }
             }
         }, realm);
+    }
+
+    /**
+     * CVE-2026-77711: a 407 response received inside the tunnel is from the server, not
+     * from the proxy, and must not be answered with the credentials of the proxy.
+     */
+    @ParameterizedTest
+    @MethodSource("proxyTLS")
+    public void testProxyAuthenticationChallengeFromServerInsideTunnel(SslContextFactory.Server proxyTLS) throws Exception
+    {
+        String realm = "test-realm";
+        List<String> proxyAuthorizations = new CopyOnWriteArrayList<>();
+        startTLSServer(new AbstractHandler()
+        {
+            @Override
+            public void handle(String target, Request baseRequest, HttpServletRequest request, HttpServletResponse response)
+            {
+                baseRequest.setHandled(true);
+                String proxyAuth = request.getHeader(HttpHeader.PROXY_AUTHORIZATION.asString());
+                if (proxyAuth != null)
+                {
+                    proxyAuthorizations.add(proxyAuth);
+                    return;
+                }
+                // A malicious server pretends to be the proxy.
+                response.setStatus(HttpStatus.PROXY_AUTHENTICATION_REQUIRED_407);
+                response.setHeader(HttpHeader.PROXY_AUTHENTICATE.asString(), "Basic realm=\"" + realm + "\"");
+            }
+        });
+        startProxy(proxyTLS);
+
+        HttpClient httpClient = new HttpClient(newClientSslContextFactory());
+        httpClient.getProxyConfiguration().getProxies().add(newHttpProxy());
+        URI uri = URI.create((proxySslContextFactory == null ? "http" : "https") + "://localhost:" + proxyConnector.getLocalPort());
+        httpClient.getAuthenticationStore().addAuthentication(new BasicAuthentication(uri, realm, "proxyUser", "proxyPassword"));
+        httpClient.start();
+
+        try
+        {
+            ContentResponse response = httpClient.newRequest("localhost", serverConnector.getLocalPort())
+                .scheme(HttpScheme.HTTPS.asString())
+                .timeout(5, TimeUnit.SECONDS)
+                .send();
+
+            // The 407 of the server is delivered to the application as is.
+            assertEquals(HttpStatus.PROXY_AUTHENTICATION_REQUIRED_407, response.getStatus());
+            assertThat(proxyAuthorizations, Matchers.empty());
+        }
+        finally
+        {
+            httpClient.stop();
+        }
+    }
+
+    /**
+     * CVE-2026-77711: the credentials of the proxy are sent to the proxy with
+     * the CONNECT request, and must not be sent to the server inside the tunnel.
+     */
+    @ParameterizedTest
+    @MethodSource("proxyTLS")
+    public void testProxyCredentialsNotSentInsideTunnel(SslContextFactory.Server proxyTLS) throws Exception
+    {
+        String realm = "test-realm";
+        List<String> proxyAuthorizations = new CopyOnWriteArrayList<>();
+        AtomicInteger connects = new AtomicInteger();
+        startTLSServer(new AbstractHandler()
+        {
+            @Override
+            public void handle(String target, Request baseRequest, HttpServletRequest request, HttpServletResponse response)
+            {
+                baseRequest.setHandled(true);
+                String proxyAuth = request.getHeader(HttpHeader.PROXY_AUTHORIZATION.asString());
+                if (proxyAuth != null)
+                    proxyAuthorizations.add(proxyAuth);
+            }
+        });
+        startProxy(proxyTLS, new ConnectHandler()
+        {
+            @Override
+            public void handle(String target, Request baseRequest, HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException
+            {
+                String proxyAuth = request.getHeader(HttpHeader.PROXY_AUTHORIZATION.asString());
+                if (proxyAuth == null)
+                {
+                    baseRequest.setHandled(true);
+                    response.setStatus(HttpStatus.PROXY_AUTHENTICATION_REQUIRED_407);
+                    response.setHeader(HttpHeader.PROXY_AUTHENTICATE.asString(), "Basic realm=\"" + realm + "\"");
+                    return;
+                }
+                connects.incrementAndGet();
+                super.handle(target, baseRequest, request, response);
+            }
+        });
+
+        HttpClient httpClient = new HttpClient(newClientSslContextFactory());
+        httpClient.getProxyConfiguration().getProxies().add(newHttpProxy());
+        URI uri = URI.create((proxySslContextFactory == null ? "http" : "https") + "://localhost:" + proxyConnector.getLocalPort());
+        httpClient.getAuthenticationStore().addAuthentication(new BasicAuthentication(uri, realm, "proxyUser", "proxyPassword"));
+        httpClient.start();
+
+        try
+        {
+            // The first request authenticates with the proxy, the second
+            // is sent when the credentials of the proxy are already known.
+            for (int i = 0; i < 2; ++i)
+            {
+                ContentResponse response = httpClient.newRequest("localhost", serverConnector.getLocalPort())
+                    .scheme(HttpScheme.HTTPS.asString())
+                    .path("/" + i)
+                    .timeout(5, TimeUnit.SECONDS)
+                    .send();
+                assertEquals(HttpStatus.OK_200, response.getStatus());
+            }
+
+            // The proxy has been given the credentials ...
+            assertThat(connects.get(), Matchers.greaterThan(0));
+            // ... but the server has not.
+            assertThat(proxyAuthorizations, Matchers.empty());
+        }
+        finally
+        {
+            httpClient.stop();
+        }
     }
 
     private void testProxyAuthentication(SslContextFactory.Server proxyTLS, ConnectHandler connectHandler, String realm) throws Exception

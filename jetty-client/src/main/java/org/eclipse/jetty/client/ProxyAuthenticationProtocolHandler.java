@@ -23,6 +23,7 @@ import java.net.URI;
 import org.eclipse.jetty.client.api.Request;
 import org.eclipse.jetty.client.api.Response;
 import org.eclipse.jetty.http.HttpHeader;
+import org.eclipse.jetty.http.HttpMethod;
 import org.eclipse.jetty.http.HttpStatus;
 
 /**
@@ -55,7 +56,19 @@ public class ProxyAuthenticationProtocolHandler extends AuthenticationProtocolHa
     @Override
     public boolean accept(Request request, Response response)
     {
-        return response.getStatus() == HttpStatus.PROXY_AUTHENTICATION_REQUIRED_407;
+        return response.getStatus() == HttpStatus.PROXY_AUTHENTICATION_REQUIRED_407 && isSentToProxy(request);
+    }
+
+    private boolean isSentToProxy(Request request)
+    {
+        // The CONNECT request that establishes a tunnel is always sent to the proxy.
+        if (HttpMethod.CONNECT.is(request.getMethod()))
+            return true;
+        // A 407 response to a request that was not sent to a proxy, in particular to a
+        // request sent to the server inside a tunnel, is not a challenge from the proxy
+        // and it must not be answered with the proxy credentials.
+        HttpDestination destination = getHttpClient().destinationFor(request.getScheme(), request.getHost(), request.getPort());
+        return HttpConnection.isSentToProxy(request, destination.getProxy());
     }
 
     @Override

@@ -179,8 +179,31 @@ public abstract class HttpConnection implements Connection, Attachable
             request.header(HttpHeader.COOKIE.asString(), cookies.toString());
 
         // Authentication
-        applyProxyAuthentication(request, proxy);
+        // Send the proxy credentials only with the requests that are sent to the proxy,
+        // otherwise the proxy credentials are leaked to the server inside the tunnel.
+        if (isSentToProxy(request, proxy))
+            applyProxyAuthentication(request, proxy);
         applyRequestAuthentication(request);
+    }
+
+    /**
+     * <p>Returns whether the given request is sent to the given proxy, as opposed
+     * to be sent to the server through a tunnel established via the proxy.</p>
+     * <p>The requests sent to a HTTP proxy are the {@code CONNECT} requests that
+     * establish a tunnel, and the requests to non secure servers, that the proxy
+     * forwards. The requests to secure servers are sent inside the tunnel.</p>
+     *
+     * @param request the request
+     * @param proxy the proxy of the request destination, or null if there is no proxy
+     * @return whether the request is sent to the proxy
+     */
+    static boolean isSentToProxy(Request request, ProxyConfiguration.Proxy proxy)
+    {
+        if (!(proxy instanceof HttpProxy))
+            return false;
+        if (HttpMethod.CONNECT.is(request.getMethod()))
+            return true;
+        return !HttpClient.isSchemeSecure(request.getScheme());
     }
 
     private StringBuilder convertCookies(List<HttpCookie> cookies, StringBuilder builder)
