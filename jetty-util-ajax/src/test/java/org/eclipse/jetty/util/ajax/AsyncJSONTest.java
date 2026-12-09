@@ -572,4 +572,96 @@ public class AsyncJSONTest
         result = extractor.apply(sync.parse(new JSON.StringSource(json)));
         assertThat(result, Matchers.instanceOf(List.class));
     }
+
+    private static String repeat(String s, int count)
+    {
+        StringBuilder builder = new StringBuilder(s.length() * count);
+        for (int i = 0; i < count; ++i)
+        {
+            builder.append(s);
+        }
+        return builder.toString();
+    }
+
+    /**
+     * CVE-2026-95533: deeply nested JSON must be rejected with
+     * a controlled exception rather than a StackOverflowError.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"[", "{\"a\":", "[{\"a\":", "{\"a\":["})
+    public void testDeeplyNestedJSONIsRejected(String open)
+    {
+        byte[] bytes = repeat(open, 300_000).getBytes(UTF_8);
+        AsyncJSON parser = newAsyncJSON();
+
+        assertThrows(IllegalArgumentException.class, () -> parser.parse(ByteBuffer.wrap(bytes)));
+        assertTrue(parser.isEmpty());
+
+        // The parser is still usable after the failure.
+        assertTrue(parser.parse("{\"a\":1}".getBytes(UTF_8)));
+        assertEquals(Collections.singletonMap("a", 1L), parser.complete());
+    }
+
+    @Test
+    public void testDefaultNestingMaxDepth()
+    {
+        AsyncJSON parser = newAsyncJSON();
+        int max = new AsyncJSON.Factory().getNestingMaxDepth();
+        assertEquals(256, max);
+
+        String objects = repeat("{\"a\":", max) + "1" + repeat("}", max);
+        assertTrue(parser.parse(objects.getBytes(UTF_8)));
+        assertThat(parser.complete(), Matchers.instanceOf(Map.class));
+        String arrays = repeat("[", max) + repeat("]", max);
+        assertTrue(parser.parse(arrays.getBytes(UTF_8)));
+        assertThat(parser.complete(), Matchers.instanceOf(List.class));
+
+        assertThrows(IllegalArgumentException.class, () -> parser.parse(("[" + objects + "]").getBytes(UTF_8)));
+        assertThrows(IllegalArgumentException.class, () -> parser.parse(("{\"a\":" + arrays + "}").getBytes(UTF_8)));
+    }
+
+    @Test
+    public void testNestingMaxDepth()
+    {
+        AsyncJSON.Factory factory = new AsyncJSON.Factory();
+        factory.setNestingMaxDepth(3);
+        assertEquals(3, factory.getNestingMaxDepth());
+        AsyncJSON parser = factory.newAsyncJSON();
+
+        assertTrue(parser.parse("[{\"a\":[1]}]".getBytes(UTF_8)));
+        List<?> list = parser.complete();
+        Map<?, ?> map = (Map<?, ?>)list.get(0);
+        assertEquals(Collections.singletonList(1L), map.get("a"));
+
+        // Sibling containers do not accumulate depth.
+        assertTrue(parser.parse("[[[]],[[]],{\"a\":{\"b\":1},\"c\":[2]},{\"d\":[1]}]".getBytes(UTF_8)));
+        assertThat(parser.complete(), Matchers.instanceOf(List.class));
+
+        assertThrows(IllegalArgumentException.class, () -> parser.parse("[{\"a\":[[1]]}]".getBytes(UTF_8)));
+        assertTrue(parser.isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> parser.parse("{\"a\":{\"b\":{\"c\":{}}}}".getBytes(UTF_8)));
+        assertTrue(parser.isEmpty());
+
+        // Parse byte by byte, the depth is tracked across chunks.
+        byte[] bytes = "[[[[".getBytes(UTF_8);
+        assertThrows(IllegalArgumentException.class, () ->
+        {
+            for (byte b : bytes)
+            {
+                parser.parse(new byte[]{b});
+            }
+        });
+        assertTrue(parser.isEmpty());
+
+        // After the failures, the depth is back to zero.
+        for (byte b : "[[[]]]".getBytes(UTF_8))
+        {
+            parser.parse(new byte[]{b});
+        }
+        List<?> nested = parser.complete();
+        assertEquals(Collections.singletonList(Collections.singletonList(Collections.emptyList())), nested);
+
+        assertThrows(IllegalArgumentException.class, () -> factory.setNestingMaxDepth(0));
+        assertThrows(IllegalArgumentException.class, () -> factory.setNestingMaxDepth(-1));
+    }
 }

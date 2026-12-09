@@ -22,6 +22,7 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.lang.reflect.Array;
 import java.math.BigDecimal;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.Locale;
@@ -32,12 +33,17 @@ import org.eclipse.jetty.util.DateCache;
 import org.eclipse.jetty.util.ajax.JSON.Output;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.instanceOf;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.startsWith;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class JSONTest
@@ -546,5 +552,95 @@ public class JSONTest
         {
             return name + "<<" + nested + ">>" + number;
         }
+    }
+
+    private static String repeat(String s, int count)
+    {
+        StringBuilder builder = new StringBuilder(s.length() * count);
+        for (int i = 0; i < count; ++i)
+        {
+            builder.append(s);
+        }
+        return builder.toString();
+    }
+
+    /**
+     * CVE-2026-95533: deeply nested JSON must be rejected with
+     * a controlled exception rather than a StackOverflowError.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"[", "{\"a\":", "[{\"a\":"})
+    public void testDeeplyNestedJSONIsRejected(String open)
+    {
+        JSON json = new JSON();
+        String deep = repeat(open, 300_000);
+
+        assertThrows(IllegalStateException.class, () -> json.fromJSON(deep));
+        assertThrows(IllegalStateException.class, () -> json.parse(new JSON.ReaderSource(new StringReader(deep))));
+        assertThrows(IllegalStateException.class, () -> JSON.parse(deep));
+
+        // The parser is still usable after the failure.
+        assertEquals(Collections.singletonMap("a", 1L), json.fromJSON("{\"a\":1}"));
+    }
+
+    @Test
+    public void testDefaultNestingMaxDepth()
+    {
+        JSON json = new JSON();
+        int max = json.getNestingMaxDepth();
+        assertEquals(256, max);
+
+        String objects = repeat("{\"a\":", max) + "1" + repeat("}", max);
+        assertThat(json.fromJSON(objects), instanceOf(Map.class));
+        String arrays = repeat("[", max) + repeat("]", max);
+        assertThat(json.fromJSON(arrays), instanceOf(Object[].class));
+
+        assertThrows(IllegalStateException.class, () -> json.fromJSON("[" + objects + "]"));
+        assertThrows(IllegalStateException.class, () -> json.fromJSON("{\"a\":" + arrays + "}"));
+    }
+
+    @Test
+    public void testNestingMaxDepth()
+    {
+        JSON json = new JSON();
+        json.setNestingMaxDepth(3);
+        assertEquals(3, json.getNestingMaxDepth());
+
+        Object[] array = (Object[])json.fromJSON("[{\"a\":[1]}]");
+        Map<?, ?> map = (Map<?, ?>)array[0];
+        assertArrayEquals(new Object[]{1L}, (Object[])map.get("a"));
+
+        // Sibling containers do not accumulate depth.
+        assertThat(json.fromJSON("[[[]],[[]],{\"a\":{\"b\":1},\"c\":[2]},{\"d\":[1]}]"), instanceOf(Object[].class));
+
+        assertThrows(IllegalStateException.class, () -> json.fromJSON("[{\"a\":[[1]]}]"));
+        assertThrows(IllegalStateException.class, () -> json.fromJSON("{\"a\":{\"b\":{\"c\":{}}}}"));
+        assertThrows(IllegalStateException.class, () -> json.fromJSON("[[[["));
+
+        // After the failures, the depth is back to zero.
+        assertThat(json.fromJSON("[[[]]]"), instanceOf(Object[].class));
+
+        assertThrows(IllegalArgumentException.class, () -> json.setNestingMaxDepth(0));
+        assertThrows(IllegalArgumentException.class, () -> json.setNestingMaxDepth(-1));
+    }
+
+    @Test
+    public void testNestingMaxDepthWithContextFor()
+    {
+        JSON inner = new JSON();
+        inner.setNestingMaxDepth(2);
+        JSON outer = new JSON()
+        {
+            @Override
+            protected JSON contextFor(String field)
+            {
+                return inner;
+            }
+        };
+
+        // The depth is counted across JSON instances,
+        // so the inner instance sees a depth of 2 for {"a":{}}.
+        assertThat(outer.fromJSON("{\"a\":{}}"), instanceOf(Map.class));
+        assertThrows(IllegalStateException.class, () -> outer.fromJSON("{\"a\":{\"b\":{}}}"));
     }
 }
